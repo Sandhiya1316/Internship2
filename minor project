@@ -1,0 +1,94 @@
+import pandas as pd
+from sklearn.model_selection import train_test_split
+from sklearn.preprocessing import LabelEncoder, StandardScaler
+from sklearn.metrics import classification_report, confusion_matrix, accuracy_score
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.impute import SimpleImputer
+from imblearn.over_sampling import SMOTE
+import numpy as np
+
+# Load dataset
+df = pd.read_csv("/content/loan.csv", engine='python', on_bad_lines='skip')
+
+# Drop columns that are not useful or contain too many missing values
+df = df.drop(['id', 'member_id', 'url', 'desc', 'mths_since_last_record', 'mths_since_last_major_derog', 'annual_inc_joint', 'dti_joint', 'verification_status_joint', 'open_acc_6m', 'open_act_il', 'open_il_12m', 'open_il_24m', 'mths_since_rcnt_il', 'total_bal_il', 'il_util', 'open_rv_12m', 'open_rv_24m', 'max_bal_bc', 'all_util', 'inq_fi', 'total_cu_tl', 'inq_last_12m'], axis=1, errors='ignore')
+
+# Handle infinite values
+df.replace([np.inf, -np.inf], np.nan, inplace=True)
+
+# Handle missing values using SimpleImputer
+numerical_cols = df.select_dtypes(include=np.number).columns
+categorical_cols = df.select_dtypes(include='object').columns
+
+# Filter out numerical columns with all missing values
+numerical_cols_to_impute = numerical_cols[df[numerical_cols].isnull().sum() != len(df)]
+
+numerical_imputer = SimpleImputer(strategy='mean')
+df[numerical_cols_to_impute] = numerical_imputer.fit_transform(df[numerical_cols_to_impute])
+
+categorical_imputer = SimpleImputer(strategy='most_frequent')
+df[categorical_cols] = categorical_imputer.fit_transform(df[categorical_cols])
+
+# Encode categorical features
+label_enc = LabelEncoder()
+for col in df.select_dtypes(include=['object']).columns:
+    if col != "loan_status":   # don't encode target here
+        df[col] = label_enc.fit_transform(df[col])
+
+# Features and Target
+X = df.drop("loan_status", axis=1)
+y = df["loan_status"]
+
+# Encode target variable separately
+y = LabelEncoder().fit_transform(y)
+
+# Train-test split
+X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2, random_state=42)
+
+# Identify classes with very few samples in the training set
+y_train_series = pd.Series(y_train)
+minority_classes = y_train_series.value_counts()
+classes_to_remove = minority_classes[minority_classes < 6].index.tolist()
+
+# Remove rows from X_train and y_train corresponding to these classes
+train_indices_to_keep = y_train_series[~y_train_series.isin(classes_to_remove)].index
+X_train = X_train.iloc[train_indices_to_keep]
+y_train = y_train[train_indices_to_keep]
+
+
+# Scaling numeric features
+scaler = StandardScaler()
+X_train = scaler.fit_transform(X_train)
+X_test = scaler.transform(X_test)
+
+# Check for NaN values after scaling
+if np.isnan(X_train).sum() > 0:
+    print("NaN values found in X_train after scaling.")
+    # Handle NaN values in X_train if any remain
+    # For example, using another imputer or dropping rows/columns
+    # Here, we'll use SimpleImputer as an example
+    imputer_post_scaling = SimpleImputer(strategy='mean')
+    X_train = imputer_post_scaling.fit_transform(X_train)
+
+if np.isnan(X_test).sum() > 0:
+    print("NaN values found in X_test after scaling.")
+    # Handle NaN values in X_test if any remain
+    imputer_post_scaling = SimpleImputer(strategy='mean')
+    X_test = imputer_post_scaling.fit_transform(X_test)
+
+
+# Handle class imbalance using SMOTE
+smote = SMOTE(random_state=42)
+X_train_resampled, y_train_resampled = smote.fit_resample(X_train, y_train)
+
+# Train Random Forest model
+model = RandomForestClassifier(random_state=42)
+model.fit(X_train_resampled, y_train_resampled)
+
+# Predictions
+y_pred = model.predict(X_test)
+
+# Evaluation
+print("✅ Accuracy:", accuracy_score(y_test, y_pred))
+print("\n📊 Classification Report:\n", classification_report(y_test, y_pred))
+print("\n🔹 Confusion Matrix:\n", confusion_matrix(y_test, y_pred))
